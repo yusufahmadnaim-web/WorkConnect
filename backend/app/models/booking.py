@@ -33,6 +33,11 @@ class Booking(db.Model):
         nullable=False,
     )
 
+    duration_minutes = db.Column(
+        db.Integer,
+        nullable=True,
+    )
+
     agreed_price = db.Column(
         db.Numeric(10, 2),
         nullable=True,

@@ -1,3 +1,4 @@
+
 from flask import request
 from flask_jwt_extended import get_jwt_identity
 from flask_restful import Resource
@@ -70,17 +71,62 @@ class WorkerCategoriesResource(Resource):
     def post(self):
         data = request.get_json() or {}
 
-        category_ids = data.get("category_ids")
+        services = data.get("services")
 
-        if not isinstance(category_ids, list) or not category_ids:
+        if not isinstance(services, list) or not services:
             return {
-                "message": "category_ids must be a non-empty list"
+                "message": "services must be a non-empty list"
             }, 400
 
-        worker_id = int(get_jwt_identity())
+        validated_services = []
+        category_ids = set()
+
+        for service in services:
+            if not isinstance(service, dict):
+                return {
+                    "message": "Each service must be an object"
+                }, 400
+
+            category_id = service.get("category_id")
+            duration_minutes = service.get("duration_minutes")
+
+            if (
+                isinstance(category_id, bool)
+                or not isinstance(category_id, int)
+                or category_id <= 0
+            ):
+                return {
+                    "message": "Each category_id must be a positive integer"
+                }, 400
+
+            if category_id in category_ids:
+                return {
+                    "message": "Duplicate category IDs are not allowed"
+                }, 400
+
+            if (
+                isinstance(duration_minutes, bool)
+                or not isinstance(duration_minutes, int)
+                or not 15 <= duration_minutes <= 1440
+            ):
+                return {
+                    "message": (
+                        "duration_minutes must be an integer "
+                        "between 15 and 1440"
+                    )
+                }, 400
+
+            category_ids.add(category_id)
+
+            validated_services.append({
+                "category_id": category_id,
+                "duration_minutes": duration_minutes,
+            })
+
+        user_id = int(get_jwt_identity())
 
         worker = Worker.query.filter_by(
-            user_id=worker_id
+            user_id=user_id
         ).first()
 
         if not worker:
@@ -92,32 +138,60 @@ class WorkerCategoriesResource(Resource):
             Category.id.in_(category_ids)
         ).all()
 
-        if len(categories) != len(set(category_ids)):
+        if len(categories) != len(category_ids):
             return {
                 "message": "One or more categories do not exist"
             }, 404
 
-        WorkerCategory.query.filter_by(
-            worker_id=worker.id
-        ).delete()
+        category_map = {
+            category.id: category
+            for category in categories
+        }
 
-        for category in categories:
-            worker_category = WorkerCategory(
-                worker_id=worker.id,
-                category_id=category.id,
-            )
+        existing_assignments = {
+            assignment.category_id: assignment
+            for assignment in WorkerCategory.query.filter_by(
+                worker_id=worker.id
+            ).all()
+        }
 
-            db.session.add(worker_category)
+        for service in validated_services:
+            category_id = service["category_id"]
+            duration_minutes = service["duration_minutes"]
+
+            assignment = existing_assignments.get(category_id)
+
+            if assignment:
+                assignment.duration_minutes = duration_minutes
+            else:
+                assignment = WorkerCategory(
+                    worker_id=worker.id,
+                    category_id=category_id,
+                    duration_minutes=duration_minutes,
+                )
+
+                db.session.add(assignment)
 
         db.session.commit()
 
+        all_assignments = WorkerCategory.query.filter_by(
+            worker_id=worker.id
+        ).all()
+
         return {
-            "message": "Worker categories updated successfully",
-            "categories": [
+            "message": "Worker services updated successfully",
+            "services": [
                 {
-                    "id": category.id,
-                    "name": category.name,
+                    "category_id": assignment.category_id,
+                    "name": (
+                        category_map[assignment.category_id].name
+                        if assignment.category_id in category_map
+                        else Category.query.get(
+                            assignment.category_id
+                        ).name
+                    ),
+                    "duration_minutes": assignment.duration_minutes,
                 }
-                for category in categories
+                for assignment in all_assignments
             ],
         }, 200

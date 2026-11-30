@@ -15,3 +15,8 @@ class WorkerCategory(db.Model):
         db.ForeignKey("categories.id"),
         primary_key=True,
     )
+
+    duration_minutes = db.Column(
+        db.Integer,
+        nullable=True,
+    )
