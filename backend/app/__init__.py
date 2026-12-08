@@ -11,7 +11,12 @@ from app.extensions import db, migrate, jwt, cors
 from app.models.user import User
 from app.models.booking import Booking
 from flask_restful import Api
-from app.routes.workers import WorkerProfileResource, WorkerReviewsResource
+from app.routes.workers import (
+    WorkerProfileResource,
+    WorkerListResource,
+    WorkerReviewsResource,
+    WorkerDetailResource,
+)
 from app.routes.bookings import (
     BookingListResource,
     CustomerBookingCancelResource,
@@ -88,6 +93,10 @@ def create_app():
     api.add_resource(
     WorkerListResource,
     "/api/workers",
+)
+    api.add_resource(
+        WorkerDetailResource,
+        "/api/workers/<int:worker_id>",
 )
 
     api.add_resource(

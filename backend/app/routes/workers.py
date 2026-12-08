@@ -399,3 +399,126 @@ class WorkerReviewsResource(Resource):
                 for review in reviews
             ],
         }, 200
+
+
+class WorkerDetailResource(Resource):
+    def get(self, worker_id):
+        from app.models.worker_category import WorkerCategory
+        from app.models.worker_availability import WorkerAvailability
+
+        # Only approved workers are publicly accessible.
+        worker = Worker.query.filter_by(
+            id=worker_id,
+            verification_status="approved",
+        ).first()
+
+        if not worker:
+            return {
+                "message": "Worker not found"
+            }, 404
+
+        # Calculate worker rating statistics.
+        rating_stats = db.session.query(
+            db.func.avg(Review.rating),
+            db.func.count(Review.id),
+        ).filter(
+            Review.worker_id == worker.id
+        ).first()
+
+        average_rating = (
+            round(float(rating_stats[0]), 2)
+            if rating_stats[0] is not None
+            else 0
+        )
+
+        total_reviews = rating_stats[1] or 0
+
+        # Retrieve services and their expected durations.
+        services = (
+            db.session.query(WorkerCategory, Category)
+            .join(
+                Category,
+                WorkerCategory.category_id == Category.id,
+            )
+            .filter(
+                WorkerCategory.worker_id == worker.id
+            )
+            .all()
+        )
+
+        # Retrieve weekly availability.
+        availability_records = WorkerAvailability.query.filter_by(
+            worker_id=worker.id
+        ).order_by(
+            WorkerAvailability.day_of_week.asc()
+        ).all()
+
+        day_names = [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+        ]
+
+        # Retrieve the five most recent reviews.
+        recent_reviews = Review.query.filter_by(
+            worker_id=worker.id
+        ).order_by(
+            Review.created_at.desc()
+        ).limit(5).all()
+
+        return {
+            "worker": {
+                "id": worker.id,
+                "full_name": worker.user.full_name,
+                "bio": worker.bio,
+                "location": worker.location,
+                "experience_years": worker.experience_years,
+                "hourly_rate": (
+                    str(worker.hourly_rate)
+                    if worker.hourly_rate is not None
+                    else None
+                ),
+                "verification_status": worker.verification_status,
+
+                "rating": {
+                    "average_rating": average_rating,
+                    "total_reviews": total_reviews,
+                },
+
+                "services": [
+                    {
+                        "category_id": category.id,
+                        "category_name": category.name,
+                        "description": category.description,
+                        "duration_minutes": service.duration_minutes,
+                    }
+                    for service, category in services
+                ],
+
+                "availability": [
+                    {
+                        "day": day_names[item.day_of_week],
+                        "day_of_week": item.day_of_week,
+                        "start_time": item.start_time.strftime("%H:%M"),
+                        "end_time": item.end_time.strftime("%H:%M"),
+                        "is_available": item.is_available,
+                    }
+                    for item in availability_records
+                ],
+
+                "recent_reviews": [
+                    {
+                        "id": review.id,
+                        "customer_name": review.customer.full_name,
+                        "rating": review.rating,
+                        "comment": review.comment,
+                        "created_at": review.created_at.isoformat(),
+                    }
+                    for review in recent_reviews
+                ],
+            }
+        }, 200
