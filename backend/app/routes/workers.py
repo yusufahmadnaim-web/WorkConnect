@@ -1,3 +1,7 @@
+
+from decimal import Decimal, InvalidOperation
+import math
+
 from flask import request
 from flask_jwt_extended import get_jwt_identity
 from flask_restful import Resource
@@ -5,8 +9,9 @@ from flask_restful import Resource
 from app.extensions import db
 from app.models.worker import Worker
 from app.models.category import Category
-from app.utils.auth import roles_required
+from app.models.user import User
 from app.models.review import Review
+from app.utils.auth import roles_required
 
 
 class WorkerProfileResource(Resource):
@@ -88,52 +93,268 @@ class WorkerProfileResource(Resource):
 
 class WorkerListResource(Resource):
     def get(self):
-        category_name = request.args.get("category")
-        location = request.args.get("location")
+        # Read search and filter parameters.
+        search = request.args.get("search", "").strip()
+        category_name = request.args.get("category", "").strip()
+        location = request.args.get("location", "").strip()
 
-        query = Worker.query.filter_by(
-            verification_status="approved"
+        min_price_raw = request.args.get("min_price")
+        max_price_raw = request.args.get("max_price")
+        min_rating_raw = request.args.get("min_rating")
+
+        sort_by = request.args.get("sort_by", "newest").strip().lower()
+
+        # Validate pagination.
+        try:
+            page = int(request.args.get("page", 1))
+            per_page = int(request.args.get("per_page", 10))
+        except ValueError:
+            return {
+                "message": "Page and per_page must be integers"
+            }, 400
+
+        if page < 1 or per_page < 1 or per_page > 50:
+            return {
+                "message": "Page must be positive and per_page must be between 1 and 50"
+            }, 400
+
+        # Validate price filters.
+        min_price = None
+        max_price = None
+
+        try:
+            if min_price_raw is not None:
+                min_price = Decimal(min_price_raw)
+
+            if max_price_raw is not None:
+                max_price = Decimal(max_price_raw)
+
+        except (InvalidOperation, ValueError):
+            return {
+                "message": "Price filters must be valid numbers"
+            }, 400
+
+        if (
+            (min_price is not None and (
+                not min_price.is_finite() or min_price < 0
+            ))
+            or
+            (max_price is not None and (
+                not max_price.is_finite() or max_price < 0
+            ))
+        ):
+            return {
+                "message": "Price filters must be finite, non-negative numbers"
+            }, 400
+
+        if (
+            min_price is not None
+            and max_price is not None
+            and min_price > max_price
+        ):
+            return {
+                "message": "min_price cannot be greater than max_price"
+            }, 400
+
+        # Validate minimum rating.
+        min_rating = None
+
+        if min_rating_raw is not None:
+            try:
+                min_rating = float(min_rating_raw)
+            except ValueError:
+                return {
+                    "message": "min_rating must be a valid number"
+                }, 400
+
+            if (
+                not math.isfinite(min_rating)
+                or min_rating < 0
+                or min_rating > 5
+            ):
+                return {
+                    "message": "min_rating must be between 0 and 5"
+                }, 400
+
+        # Validate sorting option.
+        allowed_sorts = {
+            "newest",
+            "price_asc",
+            "price_desc",
+            "rating_desc",
+            "experience_desc",
+        }
+
+        if sort_by not in allowed_sorts:
+            return {
+                "message": (
+                    "Invalid sort_by. Choose: newest, price_asc, "
+                    "price_desc, rating_desc, experience_desc"
+                )
+            }, 400
+
+        # Calculate review statistics for each worker.
+        review_stats = (
+            db.session.query(
+                Review.worker_id.label("worker_id"),
+                db.func.avg(Review.rating).label("average_rating"),
+                db.func.count(Review.id).label("total_reviews"),
+            )
+            .group_by(Review.worker_id)
+            .subquery()
         )
 
-        if category_name:
-            query = query.join(Worker.categories).filter(
-                db.func.lower(Category.name) == category_name.strip().lower()
+        average_rating = db.func.coalesce(
+            review_stats.c.average_rating,
+            0.0,
+        )
+
+        total_reviews = db.func.coalesce(
+            review_stats.c.total_reviews,
+            0,
+        )
+
+        # Build the worker search query.
+        query = (
+            db.session.query(
+                Worker,
+                average_rating.label("average_rating"),
+                total_reviews.label("total_reviews"),
+            )
+            .join(User, Worker.user_id == User.id)
+            .outerjoin(
+                review_stats,
+                review_stats.c.worker_id == Worker.id,
+            )
+            .filter(Worker.verification_status == "approved")
+        )
+
+        # Search worker names and biographies.
+        if search:
+            search_pattern = f"%{search}%"
+
+            query = query.filter(
+                db.or_(
+                    User.full_name.ilike(search_pattern),
+                    Worker.bio.ilike(search_pattern),
+                )
             )
 
+        # Filter by service category.
+        if category_name:
+            query = query.filter(
+                Worker.categories.any(
+                    db.func.lower(Category.name)
+                    == category_name.lower()
+                )
+            )
+
+        # Filter by location.
         if location:
             query = query.filter(
-                Worker.location.ilike(f"%{location.strip()}%")
+                Worker.location.ilike(f"%{location}%")
             )
 
-        workers = query.all()
+        # Filter by hourly rate.
+        if min_price is not None:
+            query = query.filter(
+                Worker.hourly_rate >= min_price
+            )
+
+        if max_price is not None:
+            query = query.filter(
+                Worker.hourly_rate <= max_price
+            )
+
+        # Filter by minimum average rating.
+        if min_rating is not None:
+            query = query.filter(
+                average_rating >= min_rating
+            )
+
+        # Calculate total matching workers before pagination.
+        total = query.order_by(None).count()
+
+        # Apply sorting.
+        if sort_by == "price_asc":
+            query = query.order_by(
+                Worker.hourly_rate.is_(None).asc(),
+                Worker.hourly_rate.asc(),
+            )
+
+        elif sort_by == "price_desc":
+            query = query.order_by(
+                Worker.hourly_rate.is_(None).asc(),
+                Worker.hourly_rate.desc(),
+            )
+
+        elif sort_by == "rating_desc":
+            query = query.order_by(
+                average_rating.desc(),
+                total_reviews.desc(),
+            )
+
+        elif sort_by == "experience_desc":
+            query = query.order_by(
+                Worker.experience_years.is_(None).asc(),
+                Worker.experience_years.desc(),
+            )
+
+        else:
+            query = query.order_by(
+                Worker.created_at.desc()
+            )
+
+        # Apply pagination.
+        results = (
+            query
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+            .all()
+        )
+
+        workers = []
+
+        for worker, rating, review_count in results:
+            workers.append({
+                "id": worker.id,
+                "user_id": worker.user_id,
+                "full_name": worker.user.full_name,
+                "bio": worker.bio,
+                "phone": worker.phone,
+                "location": worker.location,
+                "experience_years": worker.experience_years,
+                "hourly_rate": (
+                    str(worker.hourly_rate)
+                    if worker.hourly_rate is not None
+                    else None
+                ),
+                "verification_status": worker.verification_status,
+                "average_rating": round(float(rating), 2),
+                "total_reviews": int(review_count),
+                "categories": [
+                    {
+                        "id": category.id,
+                        "name": category.name,
+                    }
+                    for category in worker.categories
+                ],
+            })
+
+        pages = math.ceil(total / per_page) if total else 0
 
         return {
-            "workers": [
-                {
-                    "id": worker.id,
-                    "user_id": worker.user_id,
-                    "full_name": worker.user.full_name,
-                    "bio": worker.bio,
-                    "phone": worker.phone,
-                    "location": worker.location,
-                    "experience_years": worker.experience_years,
-                    "hourly_rate": (
-                        str(worker.hourly_rate)
-                        if worker.hourly_rate is not None
-                        else None
-                    ),
-                    "verification_status": worker.verification_status,
-                    "categories": [
-                        {
-                            "id": category.id,
-                            "name": category.name,
-                        }
-                        for category in worker.categories
-                    ],
-                }
-                for worker in workers
-            ]
+            "workers": workers,
+            "pagination": {
+                "total": total,
+                "page": page,
+                "per_page": per_page,
+                "pages": pages,
+                "has_next": page < pages,
+                "has_prev": page > 1 and pages > 0,
+            },
         }, 200
+
 
 class WorkerReviewsResource(Resource):
     def get(self, worker_id):
