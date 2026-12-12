@@ -5,6 +5,7 @@ from app.models.worker_category import WorkerCategory
 from app.models.booking import Booking
 from app.models.review import Review
 from app.models.worker_availability import WorkerAvailability
+from app.models.notification import Notification
 
 __all__ = [
     "User",
@@ -14,4 +15,5 @@ __all__ = [
     "Booking",
     "Review",
     "WorkerAvailability",
+    "Notification",
 ]

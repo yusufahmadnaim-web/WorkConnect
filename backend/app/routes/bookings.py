@@ -11,7 +11,9 @@ from app.models.category import Category
 from app.models.worker import Worker
 from app.models.worker_availability import WorkerAvailability
 from app.models.worker_category import WorkerCategory
+from app.models.notification import Notification
 from app.utils.auth import roles_required
+
 
 
 LEGACY_BOOKING_DURATION_MINUTES = 60
@@ -230,10 +232,22 @@ class BookingListResource(Resource):
             duration_minutes=duration_minutes,
             agreed_price=agreed_price,
         )
-
         db.session.add(booking)
-        db.session.commit()
+        db.session.flush()
 
+        notification = Notification(
+            user_id=worker.user_id,
+            booking_id=booking.id,
+            title="New booking request",
+            message=(
+                f"You have received a new booking request for "
+                f"{category.name}."
+            ),
+            notification_type="booking_created",
+        )
+
+        db.session.add(notification)
+        db.session.commit()
         return {
             "message": "Booking created successfully",
             "booking": booking_details(
@@ -323,8 +337,24 @@ class WorkerBookingStatusResource(Resource):
             }, 400
 
         booking.status = status
-        db.session.commit()
 
+        notification = Notification(
+            user_id=booking.customer_id,
+            booking_id=booking.id,
+            title=(
+                "Booking accepted"
+                if status == "accepted"
+                else "Booking declined"
+            ),
+            message=(
+                f"Your booking for {booking.service_description} "
+                f"has been {status} by the worker."
+            ),
+            notification_type=f"booking_{status}",
+        )
+
+        db.session.add(notification)
+        db.session.commit()
         return {
             "message": f"Booking {status} successfully",
             "booking": {

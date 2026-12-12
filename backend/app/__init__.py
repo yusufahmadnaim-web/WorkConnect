@@ -1,33 +1,14 @@
+
 from flask import Flask
-from app.routes.bookings import CustomerBookingConfirmResource
+from flask_restful import Api
 from sqlalchemy import text
-from app.routes.reviews import CustomerReviewResource
-from app.routes.availability import WorkerAvailabilityResource
-
-
 
 from app.config import Config
 from app.extensions import db, migrate, jwt, cors
-from app.models.user import User
-from app.models.booking import Booking
-from flask_restful import Api
-from app.routes.workers import (
-    WorkerProfileResource,
-    WorkerListResource,
-    WorkerReviewsResource,
-    WorkerDetailResource,
-)
-from app.routes.bookings import (
-    BookingListResource,
-    CustomerBookingCancelResource,
-    CustomerBookingDetailResource,
-    WorkerBookingCompleteResource,
-    WorkerBookingDetailResource,
-    CustomerBookingConfirmResource,
-    WorkerBookingListResource,
-    WorkerBookingStatusResource,
-)
+
 from app.models import User, Worker, Category, WorkerCategory
+from app.models.booking import Booking
+
 from app.routes.auth import (
     RegisterResource,
     LoginResource,
@@ -39,20 +20,40 @@ from app.routes.categories import (
     WorkerCategoriesResource,
 )
 
-
+from app.routes.availability import WorkerAvailabilityResource
 
 from app.routes.workers import (
     WorkerProfileResource,
     WorkerListResource,
     WorkerReviewsResource,
+    WorkerDetailResource,
 )
 
+from app.routes.bookings import (
+    BookingListResource,
+    CustomerBookingCancelResource,
+    CustomerBookingDetailResource,
+    CustomerBookingConfirmResource,
+    WorkerBookingCompleteResource,
+    WorkerBookingDetailResource,
+    WorkerBookingListResource,
+    WorkerBookingStatusResource,
+)
 
+from app.routes.reviews import CustomerReviewResource
 
 from app.routes.admin_workers import (
     PendingWorkersResource,
     WorkerVerificationResource,
 )
+
+from app.routes.notifications import (
+    NotificationListResource,
+    UnreadNotificationCountResource,
+    MarkNotificationReadResource,
+    MarkAllNotificationsReadResource,
+)
+
 
 def create_app():
     app = Flask(__name__)
@@ -64,97 +65,140 @@ def create_app():
     jwt.init_app(app)
     cors.init_app(app)
 
+    # JWT error handlers for standard Flask routes.
+    @jwt.unauthorized_loader
+    def handle_missing_token(error):
+        return {
+            "message": "Authorization token is required"
+        }, 401
 
-    api = Api(app)
+    @jwt.invalid_token_loader
+    def handle_invalid_token(error):
+        return {
+            "message": "Invalid authorization token"
+        }, 422
 
+    @jwt.expired_token_loader
+    def handle_expired_token(jwt_header, jwt_payload):
+        return {
+            "message": "Authorization token has expired"
+        }, 401
+
+    # Handle JWT exceptions intercepted by Flask-RESTful.
+    api = Api(
+        app,
+        errors={
+            "NoAuthorizationError": {
+                "message": "Authorization token is required",
+                "status": 401,
+            },
+        },
+    )
+
+    # Authentication
     api.add_resource(RegisterResource, "/api/auth/register")
     api.add_resource(LoginResource, "/api/auth/login")
     api.add_resource(MeResource, "/api/auth/me")
-    api.add_resource(
-    WorkerProfileResource,
-    "/api/workers/profile",
-)
 
+    # Categories
+    api.add_resource(CategoryListResource, "/api/categories")
     api.add_resource(
-    CategoryListResource,
-    "/api/categories",
-)
-    api.add_resource(
-    WorkerAvailabilityResource,
-    "/api/worker/availability",
-    "/api/worker/availability/<int:availability_id>",
-)
+        WorkerCategoriesResource,
+        "/api/workers/categories",
+    )
 
+    # Worker profile and discovery
     api.add_resource(
-    WorkerCategoriesResource,
-    "/api/workers/categories",
-)
-
+        WorkerProfileResource,
+        "/api/workers/profile",
+    )
     api.add_resource(
-    WorkerListResource,
-    "/api/workers",
-)
+        WorkerListResource,
+        "/api/workers",
+    )
     api.add_resource(
         WorkerDetailResource,
         "/api/workers/<int:worker_id>",
-)
+    )
+    api.add_resource(
+        WorkerReviewsResource,
+        "/api/workers/<int:worker_id>/reviews",
+    )
 
+    # Worker availability
     api.add_resource(
-    WorkerBookingListResource,
-    "/api/worker/bookings",
-)
+        WorkerAvailabilityResource,
+        "/api/worker/availability",
+        "/api/worker/availability/<int:availability_id>",
+    )
 
+    # Bookings
     api.add_resource(
-    WorkerBookingStatusResource,
-    "/api/worker/bookings/<int:booking_id>",
-)
+        BookingListResource,
+        "/api/bookings",
+    )
     api.add_resource(
-    CustomerReviewResource,
-    "/api/bookings/<int:booking_id>/reviews",
-)
+        CustomerBookingCancelResource,
+        "/api/bookings/<int:booking_id>",
+    )
+    api.add_resource(
+        CustomerBookingDetailResource,
+        "/api/bookings/<int:booking_id>",
+    )
+    api.add_resource(
+        CustomerBookingConfirmResource,
+        "/api/bookings/<int:booking_id>/confirm",
+    )
+    api.add_resource(
+        CustomerReviewResource,
+        "/api/bookings/<int:booking_id>/reviews",
+    )
 
+    # Worker bookings
+    api.add_resource(
+        WorkerBookingListResource,
+        "/api/worker/bookings",
+    )
+    api.add_resource(
+        WorkerBookingStatusResource,
+        "/api/worker/bookings/<int:booking_id>",
+    )
+    api.add_resource(
+        WorkerBookingDetailResource,
+        "/api/worker/bookings/<int:booking_id>",
+    )
+    api.add_resource(
+        WorkerBookingCompleteResource,
+        "/api/worker/bookings/<int:booking_id>/complete",
+    )
 
+    # Admin worker management
     api.add_resource(
-    BookingListResource,
-    "/api/bookings",
-)
+        PendingWorkersResource,
+        "/api/admin/workers/pending",
+    )
+    api.add_resource(
+        WorkerVerificationResource,
+        "/api/admin/workers/<int:worker_id>/verification",
+    )
 
+    # Notifications
     api.add_resource(
-    PendingWorkersResource,
-    "/api/admin/workers/pending",
-)
+        NotificationListResource,
+        "/api/notifications",
+    )
     api.add_resource(
-    WorkerReviewsResource,
-    "/api/workers/<int:worker_id>/reviews",
-)
-
+        UnreadNotificationCountResource,
+        "/api/notifications/unread-count",
+    )
     api.add_resource(
-    WorkerVerificationResource,
-    "/api/admin/workers/<int:worker_id>/verification",
-)
+        MarkNotificationReadResource,
+        "/api/notifications/<int:notification_id>/read",
+    )
     api.add_resource(
-    CustomerBookingCancelResource,
-    "/api/bookings/<int:booking_id>",
-)
-    api.add_resource(
-    CustomerBookingDetailResource,
-    "/api/bookings/<int:booking_id>",
-)
-
-    api.add_resource(
-    WorkerBookingDetailResource,
-    "/api/worker/bookings/<int:booking_id>",
-)
-    api.add_resource(
-    WorkerBookingCompleteResource,
-    "/api/worker/bookings/<int:booking_id>/complete",
-)
-    api.add_resource(
-    CustomerBookingConfirmResource,
-    "/api/bookings/<int:booking_id>/confirm",
-)
-
-
+        MarkAllNotificationsReadResource,
+        "/api/notifications/read-all",
+    )
 
     @app.route("/")
     def home():
