@@ -1,4 +1,4 @@
-
+ 
 from flask import Flask
 from flask_restful import Api
 from sqlalchemy import text
@@ -60,12 +60,13 @@ def create_app():
 
     app.config.from_object(Config)
 
+    # Initialize extensions
     db.init_app(app)
     migrate.init_app(app, db)
     jwt.init_app(app)
     cors.init_app(app)
 
-    # JWT error handlers for standard Flask routes.
+    # JWT error handlers
     @jwt.unauthorized_loader
     def handle_missing_token(error):
         return {
@@ -84,13 +85,21 @@ def create_app():
             "message": "Authorization token has expired"
         }, 401
 
-    # Handle JWT exceptions intercepted by Flask-RESTful.
+    # Flask-RESTful JWT exception handling
     api = Api(
         app,
         errors={
             "NoAuthorizationError": {
                 "message": "Authorization token is required",
                 "status": 401,
+            },
+            "ExpiredSignatureError": {
+                "message": "Authorization token has expired",
+                "status": 401,
+            },
+            "DecodeError": {
+                "message": "Invalid authorization token",
+                "status": 422,
             },
         },
     )
@@ -132,7 +141,7 @@ def create_app():
         "/api/worker/availability/<int:availability_id>",
     )
 
-    # Bookings
+    # Customer bookings
     api.add_resource(
         BookingListResource,
         "/api/bookings",
@@ -200,13 +209,17 @@ def create_app():
         "/api/notifications/read-all",
     )
 
+    # Root endpoint
     @app.route("/")
     def home():
         return {"message": "WorkConnect API is running"}
 
+    # Database health check
     @app.route("/health/db")
     def database_health():
         db.session.execute(text("SELECT 1"))
-        return {"message": "Database connection successful"}
+        return {
+            "message": "Database connection successful"
+        }
 
     return app
