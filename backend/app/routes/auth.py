@@ -1,13 +1,34 @@
+from datetime import datetime, timezone
+
 from flask import request
 from flask_restful import Resource
+from sqlalchemy.exc import IntegrityError
+
 from flask_jwt_extended import (
     create_access_token,
+    create_refresh_token,
     jwt_required,
     get_jwt_identity,
+    get_jwt,
 )
 
 from app.extensions import db
 from app.models.user import User
+from app.models.token_blocklist import TokenBlocklist
+
+
+def revoke_token(jwt_payload, user_id):
+    revoked_token = TokenBlocklist(
+        jti=jwt_payload["jti"],
+        token_type=jwt_payload["type"],
+        user_id=int(user_id),
+        expires_at=datetime.fromtimestamp(
+            jwt_payload["exp"],
+            timezone.utc,
+        ),
+    )
+
+    db.session.add(revoked_token)
 
 
 class RegisterResource(Resource):
@@ -89,10 +110,17 @@ class LoginResource(Resource):
                 "role": user.role,
             },
         )
+        refresh_token = create_refresh_token(
+            identity=str(user.id),
+            additional_claims={
+                "role": user.role,
+            },
+        )
 
         return {
             "message": "Login successful",
             "access_token": access_token,
+            "refresh_token": refresh_token,
             "user": {
                 "id": user.id,
                 "full_name": user.full_name,
@@ -121,4 +149,79 @@ class MeResource(Resource):
                 "email": user.email,
                 "role": user.role,
             }
+        }, 200
+
+
+class RefreshTokenResource(Resource):
+    @jwt_required(refresh=True)
+    def post(self):
+        token_data = get_jwt()
+        user_id = get_jwt_identity()
+
+        user = db.session.get(User, int(user_id))
+
+        if not user:
+            return {
+                "message": "User not found"
+            }, 404
+
+        revoke_token(token_data, user.id)
+
+        try:
+            # Save the old refresh token's revocation.
+            # The unique JTI constraint prevents reuse.
+            db.session.flush()
+
+            # Issue a new access token.
+            access_token = create_access_token(
+                identity=str(user.id),
+                additional_claims={
+                    "role": user.role,
+                },
+            )
+
+            # Issue a new refresh token.
+            refresh_token = create_refresh_token(
+                identity=str(user.id),
+                additional_claims={
+                    "role": user.role,
+                },
+            )
+
+            db.session.commit()
+
+        except IntegrityError:
+            db.session.rollback()
+
+            return {
+                "message": "Refresh token has already been used"
+            }, 401
+
+        return {
+            "message": "Token refreshed successfully",
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+        }, 200
+
+
+class LogoutResource(Resource):
+    @jwt_required(refresh=True)
+    def post(self):
+        token_data = get_jwt()
+        user_id = get_jwt_identity()
+
+        revoke_token(token_data, user_id)
+
+        try:
+            db.session.commit()
+
+        except IntegrityError:
+            db.session.rollback()
+
+            return {
+                "message": "Refresh token has already been revoked"
+            }, 401
+
+        return {
+            "message": "Logout successful"
         }, 200

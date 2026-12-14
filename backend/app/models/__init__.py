@@ -6,6 +6,7 @@ from app.models.booking import Booking
 from app.models.review import Review
 from app.models.worker_availability import WorkerAvailability
 from app.models.notification import Notification
+from app.models.token_blocklist import TokenBlocklist
 
 __all__ = [
     "User",
@@ -16,4 +17,5 @@ __all__ = [
     "Review",
     "WorkerAvailability",
     "Notification",
+    "TokenBlocklist",
 ]

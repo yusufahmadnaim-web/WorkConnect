@@ -2,17 +2,29 @@
 from flask import Flask
 from flask_restful import Api
 from sqlalchemy import text
+from flask_jwt_extended.exceptions import (
+    RevokedTokenError,
+    WrongTokenError,
+)
 
 from app.config import Config
 from app.extensions import db, migrate, jwt, cors
 
-from app.models import User, Worker, Category, WorkerCategory
+from app.models import (
+    User,
+    Worker,
+    Category,
+    WorkerCategory,
+    TokenBlocklist,
+)
 from app.models.booking import Booking
 
 from app.routes.auth import (
     RegisterResource,
     LoginResource,
     MeResource,
+    RefreshTokenResource,
+    LogoutResource,
 )
 
 from app.routes.categories import (
@@ -65,6 +77,16 @@ def create_app():
     migrate.init_app(app, db)
     jwt.init_app(app)
     cors.init_app(app)
+    # JWT token revocation check
+    @jwt.token_in_blocklist_loader
+    def check_if_token_revoked(jwt_header, jwt_payload):
+        jti = jwt_payload["jti"]
+
+        token = TokenBlocklist.query.filter_by(
+            jti=jti
+        ).first()
+
+        return token is not None
 
     # JWT error handlers
     @jwt.unauthorized_loader
@@ -101,6 +123,14 @@ def create_app():
                 "message": "Invalid authorization token",
                 "status": 422,
             },
+            "RevokedTokenError": {
+                "message": "Token has been revoked",
+                "status": 401,
+            },
+            "WrongTokenError": {
+                "message": "A refresh token is required",
+                "status": 401,
+            },
         },
     )
 
@@ -108,6 +138,8 @@ def create_app():
     api.add_resource(RegisterResource, "/api/auth/register")
     api.add_resource(LoginResource, "/api/auth/login")
     api.add_resource(MeResource, "/api/auth/me")
+    api.add_resource(RefreshTokenResource, "/api/auth/refresh")
+    api.add_resource(LogoutResource, "/api/auth/logout")
 
     # Categories
     api.add_resource(CategoryListResource, "/api/categories")
