@@ -16,6 +16,7 @@ from app.models import (
     Category,
     WorkerCategory,
     TokenBlocklist,
+    PasswordResetToken,
 )
 from app.models.booking import Booking
 
@@ -25,6 +26,8 @@ from app.routes.auth import (
     MeResource,
     RefreshTokenResource,
     LogoutResource,
+    ForgotPasswordResource,
+    ResetPasswordResource,
 )
 
 from app.routes.categories import (
@@ -77,17 +80,28 @@ def create_app():
     migrate.init_app(app, db)
     jwt.init_app(app)
     cors.init_app(app)
-    # JWT token revocation check
+    # JWT token revocation and version check
     @jwt.token_in_blocklist_loader
     def check_if_token_revoked(jwt_header, jwt_payload):
         jti = jwt_payload["jti"]
 
-        token = TokenBlocklist.query.filter_by(
-            jti=jti
-        ).first()
+        # Check whether this specific token has been revoked.
+        token = TokenBlocklist.query.filter_by(jti=jti).first()
 
-        return token is not None
+        if token is not None:
+            return True
 
+        # Check whether the token belongs to an existing user.
+        user_id = jwt_payload["sub"]
+        user = db.session.get(User, int(user_id))
+
+        if user is None:
+            return True
+
+        # Reject tokens issued before a password reset.
+        token_version = jwt_payload.get("token_version")
+
+        return token_version != user.token_version
     # JWT error handlers
     @jwt.unauthorized_loader
     def handle_missing_token(error):
@@ -140,6 +154,14 @@ def create_app():
     api.add_resource(MeResource, "/api/auth/me")
     api.add_resource(RefreshTokenResource, "/api/auth/refresh")
     api.add_resource(LogoutResource, "/api/auth/logout")
+    api.add_resource(
+        ForgotPasswordResource,
+        "/api/auth/forgot-password",
+    )
+    api.add_resource(
+        ResetPasswordResource,
+        "/api/auth/reset-password",
+    )
 
     # Categories
     api.add_resource(CategoryListResource, "/api/categories")

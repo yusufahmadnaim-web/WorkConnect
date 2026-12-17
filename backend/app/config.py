@@ -23,3 +23,21 @@ class Config:
         "CORS_ORIGINS",
         "http://localhost:5173"
     )
+
+    APP_ENV = os.getenv("APP_ENV", "production")
+
+    # Password reset email configuration
+    MAIL_MODE = os.getenv("MAIL_MODE", "disabled").lower()
+
+    MAIL_SERVER = os.getenv("MAIL_SERVER")
+    MAIL_PORT = int(os.getenv("MAIL_PORT", "587"))
+    MAIL_USERNAME = os.getenv("MAIL_USERNAME")
+    MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
+    MAIL_USE_TLS = os.getenv("MAIL_USE_TLS", "true").lower() == "true"
+
+    MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER")
+
+    PASSWORD_RESET_URL = os.getenv(
+        "PASSWORD_RESET_URL",
+        "http://localhost:5173/reset-password",
+    )

@@ -7,6 +7,7 @@ from app.models.review import Review
 from app.models.worker_availability import WorkerAvailability
 from app.models.notification import Notification
 from app.models.token_blocklist import TokenBlocklist
+from app.models.password_reset_token import PasswordResetToken
 
 __all__ = [
     "User",
@@ -18,4 +19,5 @@ __all__ = [
     "WorkerAvailability",
     "Notification",
     "TokenBlocklist",
+    "PasswordResetToken",
 ]
